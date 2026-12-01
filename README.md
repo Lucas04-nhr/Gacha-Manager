@@ -359,7 +359,7 @@ Each file is a separate import, so an interrupted import may leave earlier batch
 
 Add the repository Actions secret `CLOUDFLARE_API_TOKEN`, scoped to the target Cloudflare account with **D1 Edit** permission. This is a Cloudflare API token, distinct from `METADATA_UPDATE_TOKEN` and `PERSONAL_SYNC_TOKEN`; never put its value in source code or logs. The checked-in account ID is the default; forks can set the Actions variable `CLOUDFLARE_ACCOUNT_ID` and must configure their own D1 binding in `wrangler.jsonc`.
 
-Optionally add the Actions secret `SERVERCHAN_SENDKEY` with a ServerChan3 key (`sctp...`) to receive a push after each run, listing the result, source counts, rows and failed sources. Without it, the run only records a warning that the push was skipped; a value in another format fails the run. Every run also ends with one annotation summarizing the same result.
+Optionally add the Actions secret `SERVERCHAN_SENDKEY` with a ServerChan Max key (`scx-...`) to receive a push after each run, listing the result, source counts, rows and failed sources. Without it, the run only records a warning that the push was skipped; a value in another format fails the run. Every run also ends with one annotation summarizing the same result.
 
 After the upload step succeeds, Actions removes rows outside `en-us`, `zh-cn`, `zh-tw`, `ja-jp` from the four public metadata tables. Personal tables are excluded. Run `npm run metadata:prune` manually for the same remote cleanup (`--local` for local D1, `--dry-run` for no writes). This removes unsupported-language rows; it does not vacuum the database or guarantee an immediate reduction of allocated file size.
 
