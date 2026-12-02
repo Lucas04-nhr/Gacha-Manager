@@ -65,6 +65,15 @@ npm run deploy
 
 These commands change your remote deployment; local checks do not execute them. Choose a random secret of 32–64 printable ASCII characters, including uppercase and lowercase letters, a digit and a special character. Missing or invalid secrets disable personal sync with 503, without disabling public metadata queries. For local development put a synthetic token in ignored `.dev.vars`. Token rotation changes access credentials, preserves stored records and does not create another owner. `METADATA_UPDATE_TOKEN` is separate and is only for metadata administration, including manually authenticated browser tools; never use it for personal sync.
 
+### Automatic deployment with GitHub Actions
+
+`.github/workflows/deploy.yml` deploys the Worker on every push to `main` and on manual `workflow_dispatch`, without relying on Cloudflare Workers Builds. It checks that `worker-configuration.d.ts` matches `npm run types`, type-checks, builds the Worker with Wrangler and runs the local tests, then runs `wrangler deploy`. Configure:
+
+- Actions secret `CLOUDFLARE_DEPLOY_API_TOKEN`: a Cloudflare API token that can deploy Workers and their custom domains, for example from the **Edit Cloudflare Workers** template, limited to this account and the zone of the custom domain in `wrangler.jsonc`. Keep it separate from the D1-only `CLOUDFLARE_API_TOKEN` used by metadata synchronization.
+- Actions variable `CLOUDFLARE_ACCOUNT_ID`, shared with metadata synchronization.
+
+Existing Worker secrets are kept across deployments; the workflow does not upload or validate `PERSONAL_SYNC_TOKEN` or `METADATA_UPDATE_TOKEN`, so set them once with `npm run deploy` or `wrangler secret put`. D1 migrations are not applied by the workflow; apply them manually before pushing code that needs them. If Cloudflare Workers Builds is also connected to this repository, disable its automatic builds to avoid deploying each commit twice.
+
 All operations use `POST /api/v1/personal/sync`, `Authorization: Bearer <your-personal-token>` and `Content-Type: application/json`. No URL parameters, cookies, encoded bodies or credentials in URLs. Responses, including reads, use `Cache-Control: no-store`. Browser POST preflight supports `Authorization`, `Content-Type` and `X-Gacha-Sync-Session`; configure `ALLOWED_ORIGINS` for your frontend. `*` alone does not allow browser access to personal sync. There is no token exemption for an allowed origin. Metadata administration also supports authenticated browser POST requests from allowed origins, as described below.
 
 ### Optional Turnstile protection
@@ -179,7 +188,7 @@ The successful response contains a new timestamp version, for example `{ "revisi
 
 ## Local development
 
-For local Wrangler operations use `/opt/homebrew/bin/wrangler`. The portable package `build` script remains available for Cloudflare automatic builds; local verification uses the explicit executable below.
+For local Wrangler operations use `/opt/homebrew/bin/wrangler`. The portable package `build` script remains available for Cloudflare automatic builds and the GitHub Actions deployment; local verification uses the explicit executable below.
 
 Requires Node.js 22.18+ (or a newer version supported by Wrangler) and npm.
 

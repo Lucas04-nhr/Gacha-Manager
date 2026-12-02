@@ -17,6 +17,7 @@ Public metadata callers send only namespace, language and public item IDs. Only 
 - `src/page.ts`: exact plain-text welcome message at `/`, linking to the external documentation; no HTML or user-data forms.
 - `migrations/`: versioned D1 schema; do not edit a migration already applied to a shared database.
 - `.github/workflows/metadata-sync.yml`: daily/manual public metadata download, validation and D1 upload; no Worker Cron.
+- `.github/workflows/deploy.yml`: push/manual Worker build, checks, tests and `wrangler deploy`, independent of Cloudflare Workers Builds; no secret uploads or D1 migrations.
 - `scripts/metadata-sql.mjs`: offline, operator-only public metadata validation and upsert generation.
 - `test/`: workerd/Miniflare integration tests. Fixtures contain synthetic rows and must not be loaded into production.
 - `wrangler.jsonc`: source of truth for bindings. `worker-configuration.d.ts` is generated with `npm run types`; never edit it manually.
