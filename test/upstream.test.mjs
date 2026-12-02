@@ -150,6 +150,84 @@ test('UGC fallback localizes only Starward IDs and shares configuration across l
   } finally { globalThis.fetch = original; }
 });
 
+// Synthetic rows shaped like Dimbreath's obfuscated ItemTemplateTb; 54024 is newer than Starward.
+const buddyRow = (id, rank, nameKey = `Bangboo_Name_${id}`, extra = {}) => ({ HIEFBLJIGBM: id, NGPODGLHJCJ: nameKey, DJKHHFLNAPM: rank, PAFKODNOCFK: `Bangboo_Desc_${id}`, ...extra });
+const buddyTable = (rows = [
+  buddyRow(53001, 3), buddyRow(54023, 4), buddyRow(54024, 4), buddyRow(54025, 3),
+  buddyRow(50001, 3), buddyRow(55001, 3, 'Bangboo_Name_50001'), buddyRow(909024, 4, 'Bangboo_Name_54024'),
+]) => ({ LKBLDNAAJBB: rows });
+const starwardBuddies = lang => ({ retcode: 0, data: { game: 'nap', lang, list: [
+  { id: 53001, name: 'Starward A', rarity: 3, icon: 'https://example.com/53001.png' },
+  { id: 54023, name: 'Starward S', rarity: 4, icon: 'https://example.com/54023.png' },
+] } });
+
+async function buddyJobs(languages, respond) {
+  const original = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (input, init) => {
+    const url = String(input);
+    calls.push(url);
+    assert.equal(init.redirect, 'manual');
+    return respond(url);
+  };
+  try {
+    // Skip the Enka ZZZ jobs, which come first; then Starward and fallback jobs per language.
+    const jobs = upstreamJobs({ UPSTREAM_SYNC_ENABLED: 'true', UPSTREAM_LANGUAGES: JSON.stringify(languages) })
+      .filter(job => job.game === 'nap').slice(languages.length);
+    assert.deepEqual(jobs.map(job => job.lang), [...languages, ...languages]);
+    const results = [];
+    for (const job of jobs) results.push(await job.load().then(value => ({ value }), error => ({ error })));
+    return { results, calls };
+  } finally { globalThis.fetch = original; }
+}
+
+test('Dimbreath adds only recruitable Bangboo missing from Starward, with ranks verified against Starward', async () => {
+  const { results, calls } = await buddyJobs(['en-us', 'ja-jp'], url => {
+    const lang = url.match(/nap_global\.([a-z-]+)\.json$/)?.[1];
+    if (lang) return Response.json(starwardBuddies(lang));
+    if (url.endsWith('/FileCfg/ItemTemplateTb.json')) return Response.json(buddyTable());
+    if (url.endsWith('/TextMap_ENTemplateTb.json')) return Response.json({ Bangboo_Name_54024: 'Sleepwalkerboo', Bangboo_Name_53001: 'Not used' });
+    if (url.endsWith('/TextMap_JATemplateTb.json')) return Response.json({ Bangboo_Name_54024: 'ムユウノボンプ', Bangboo_Name_54025: 'パム' });
+    throw new Error('Unexpected request');
+  });
+  // Jobs run in order: Starward en-us, Starward ja-jp, fallback en-us, fallback ja-jp.
+  assert.deepEqual(results.slice(0, 2).map(({ value }) => value.entries.map(row => row.item_id)), [['53001', '54023'], ['53001', '54023']]);
+  const english = validateMetadata(results[2].value);
+  assert.ok(english.source.includes('Dimbreath/ZenlessData'));
+  assert.deepEqual(english.entries.map(row => [row.entity_id, row.lang, row.name, row.rank_type, row.item_category, row.icon]), [
+    ['54024', 'en-us', 'Sleepwalkerboo', '4', 'bangboo', null],
+  ]);
+  const japanese = validateMetadata(results[3].value);
+  assert.deepEqual(japanese.entries.map(row => [row.entity_id, row.name, row.rank_type]), [['54024', 'ムユウノボンプ', '4'], ['54025', 'パム', '3']]);
+  assert.equal(calls.filter(url => url.includes('nap_global')).length, 2);
+  assert.equal(calls.filter(url => url.endsWith('ItemTemplateTb.json')).length, 1);
+});
+
+test('Bangboo fallback fails explicitly on unavailable primaries, schema changes and conflicting ranks', async () => {
+  const run = async (table, starward = starwardBuddies('en-us')) => (await buddyJobs(['en-us'], url => {
+    if (url.includes('nap_global')) return starward ? Response.json(starward) : new Response(null, { status: 302 });
+    if (url.endsWith('ItemTemplateTb.json')) return Response.json(table);
+    if (url.endsWith('TextMap_ENTemplateTb.json')) return Response.json({ Bangboo_Name_54024: 'Sleepwalkerboo' });
+    throw new Error('Unexpected request');
+  }));
+  const unavailable = await run(buddyTable(), null);
+  assert.match(unavailable.results[1].error.message, /HTTP 302 for ZZZGachaInfo/);
+  assert.equal(unavailable.calls.some(url => url.includes('Dimbreath')), false);
+  // A Starward Bangboo missing from the table means the ID field cannot be confirmed.
+  const renamed = await run(buddyTable([buddyRow(53001, 3), buddyRow(54024, 4)]));
+  assert.match(renamed.results[1].error.message, /Unrecognized Bangboo fields/);
+  // A second column equal to every Starward rank must agree on new rows too.
+  const decoy = (id, rank, other) => buddyRow(id, rank, undefined, { IEIAGJOOGBG: other });
+  const agreeing = await run(buddyTable([decoy(53001, 3, 3), decoy(54023, 4, 4), decoy(54024, 4, 4)]));
+  assert.equal(validateMetadata(agreeing.results[1].value).entries[0].rank_type, '4');
+  const conflicting = await run(buddyTable([decoy(53001, 3, 3), decoy(54023, 4, 4), decoy(54024, 4, 3)]));
+  assert.match(conflicting.results[1].error.message, /Invalid Bangboo rank/);
+  // Nothing newer than Starward is a skip, not an empty import.
+  const current = await run(buddyTable([buddyRow(53001, 3), buddyRow(54023, 4)]));
+  assert.equal(current.results[1].value, null);
+  assert.equal(current.calls.some(url => url.includes('TextMap')), false);
+});
+
 async function localizeOutfits(textMap, chunkSize) {
   const original = globalThis.fetch;
   globalThis.fetch = async input => {

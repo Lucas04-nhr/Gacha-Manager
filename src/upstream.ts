@@ -2,7 +2,7 @@ import catalog from './catalog.json';
 
 type Game = 'hk4e' | 'hkrpg' | 'nap';
 type Job = { game: Game | 'hk4e_ugc'; lang: string; load: () => Promise<unknown> };
-type UpstreamEntry = { game: 'nap' | 'hk4e_ugc'; lang: string; kind: 'item'; item_id: string; name: string; rank_type: string; item_type: string; type: string; icon: string };
+type UpstreamEntry = { game: 'nap' | 'hk4e_ugc'; lang: string; kind: 'item'; item_id: string; name: string; rank_type: string; item_type: string; type: string; icon?: string };
 type ItemPayload = { source: string; entries: UpstreamEntry[] };
 type ObjectData = Record<string, unknown>;
 type Candidate = { id: string; name?: string; rank?: number; type: string; icon?: string; nameKey?: string };
@@ -46,6 +46,12 @@ function icon(value: unknown): string | undefined {
   if (path.startsWith('/ui/')) return `https://enka.network${path}`;
   if (/^https:\/\//.test(path)) return path;
   return undefined;
+}
+function napTextMap(lang: string): string {
+  const code = textCodes[languages[lang] ?? ''];
+  if (!code) throw new UpstreamError('No verified fallback locale');
+  const suffix = code === 'CHS' ? '' : `_${code === 'JP' ? 'JA' : code === 'KR' ? 'KO' : code}`;
+  return `${dimbreath.nap}/TextMap/TextMap${suffix}TemplateTb.json`;
 }
 function quality(value: unknown): number | undefined {
   return value === 'QUALITY_PURPLE' ? 4 : value === 'QUALITY_ORANGE' || value === 'QUALITY_ORANGE_SP' ? 5 : undefined;
@@ -173,8 +179,7 @@ async function supplement(game: Game, lang: string, rows: Candidate[]): Promise<
   let loc: ObjectData;
   const configs = new Map<string, ObjectData>();
   if (game === 'nap') {
-    const suffix = code === 'CHS' ? '' : `_${code === 'JP' ? 'JA' : code === 'KR' ? 'KO' : code}`;
-    loc = await downloadNames(`${dimbreath.nap}/TextMap/TextMap${suffix}TemplateTb.json`, new Set(missing.flatMap(row => row.nameKey ? [row.nameKey] : [])));
+    loc = await downloadNames(napTextMap(lang), new Set(missing.flatMap(row => row.nameKey ? [row.nameKey] : [])));
   } else {
     const files: Record<string, string | undefined> = game === 'hk4e' ? { character: 'ExcelBinOutput/AvatarExcelConfigData.json', weapon: 'ExcelBinOutput/WeaponExcelConfigData.json' }
       : { character: 'ExcelOutput/AvatarConfig.json', light_cone: 'ExcelOutput/EquipmentConfig.json' };
@@ -276,6 +281,29 @@ function drawingIdField(rows: ObjectData[], wanted: Set<string>): string {
   return field;
 }
 
+// Dimbreath's ZZZ item fields are obfuscated and may be renamed, so identify them
+// by agreement with every Starward Bangboo. Ambiguous IDs fail; several rank
+// candidates are allowed only while they agree on each added row.
+function buddyFields(rows: ObjectData[], primary: UpstreamEntry[]): { id: string; nameKey: string; ranks: string[] } {
+  const fields = Object.keys(rows[0] ?? {});
+  const nameKeys = fields.filter(field => rows.some(row => {
+    const value = row[field];
+    return typeof value === 'string' && /^Bangboo_Name_\d+$/.test(value);
+  }));
+  const [nameKey] = nameKeys;
+  if (nameKey === undefined || nameKeys.length > 1 || !primary.length) throw new UpstreamError('Unrecognized Bangboo fields');
+  const ids = fields.filter(field => primary.every(entry => rows.some(row => key(row[field]) === entry.item_id && row[nameKey] === `Bangboo_Name_${entry.item_id}`)));
+  const [id] = ids;
+  if (id === undefined || ids.length > 1) throw new UpstreamError('Unrecognized Bangboo fields');
+  const byId = new Map(rows.flatMap(row => {
+    const value = key(row[id]);
+    return value && row[nameKey] === `Bangboo_Name_${value}` ? [[value, row] as const] : [];
+  }));
+  const ranks = fields.filter(field => primary.every(entry => byId.get(entry.item_id)?.[field] === Number(entry.rank_type)));
+  if (!ranks.length) throw new UpstreamError('Unrecognized Bangboo fields');
+  return { id, nameKey, ranks };
+}
+
 export function upstreamJobs(env: { UPSTREAM_SYNC_ENABLED: string; UPSTREAM_LANGUAGES: string }): Job[] {
   if (env.UPSTREAM_SYNC_ENABLED === 'false') return [];
   if (env.UPSTREAM_SYNC_ENABLED !== 'true') throw new UpstreamError('Invalid upstream switch');
@@ -295,7 +323,50 @@ export function upstreamJobs(env: { UPSTREAM_SYNC_ENABLED: string; UPSTREAM_LANG
         name: row.name, rank_type: String(game === 'nap' ? (row.rank ?? 0) - 1 : row.rank), item_type: row.type, type: row.type, icon: row.icon })) };
     } }));
   });
-  for (const lang of selected as string[]) jobs.push({ game: 'nap', lang, load: async () => starwardItems(await download(`https://starward-static.scighost.com/metadata/v1/zzz/ZZZGachaInfo.nap_global.${lang}.json`), 'nap', lang) });
+  const buddies = new Map<string, Promise<ItemPayload>>();
+  const loadBuddies = (lang: string): Promise<ItemPayload> => {
+    let pending = buddies.get(lang);
+    if (!pending) {
+      pending = download(`https://starward-static.scighost.com/metadata/v1/zzz/ZZZGachaInfo.nap_global.${lang}.json`).then(input => starwardItems(input, 'nap', lang));
+      buddies.set(lang, pending);
+    }
+    return pending;
+  };
+  for (const lang of selected as string[]) jobs.push({ game: 'nap', lang, load: () => loadBuddies(lang) });
+  // Starward lags behind new releases. Add only recruitable Bangboo it lacks, after
+  // it succeeds; Dimbreath has no public icon URL, so these rows have no icon.
+  let buddyTable: Promise<ObjectData[]> | undefined;
+  for (const lang of selected as string[]) {
+    jobs.push({ game: 'nap', lang, load: async () => {
+      const primary = await loadBuddies(lang);
+      buddyTable ??= download(`${dimbreath.nap}/FileCfg/ItemTemplateTb.json`, 16 * 1024 * 1024).then(input => {
+        const values = Object.values(object(input));
+        const [rows] = values;
+        if (values.length !== 1 || !Array.isArray(rows) || !rows.length) throw new UpstreamError('Invalid Bangboo configuration');
+        return rows.map(value => object(value));
+      });
+      const rows = await buddyTable;
+      const fields = buddyFields(rows, primary.entries);
+      const known = new Set(primary.entries.map(entry => entry.item_id));
+      const candidates = rows.flatMap(row => {
+        const id = key(row[fields.id]);
+        // Recruitable Bangboo use 53xxx/54xxx; 50001 and 55xxx/56xxx are not gacha items.
+        if (!id || !/^5[34]\d{3}$/.test(id) || known.has(id) || row[fields.nameKey] !== `Bangboo_Name_${id}`) return [];
+        const ranks = new Set(fields.ranks.map(field => row[field]));
+        const [rank] = ranks;
+        if (ranks.size !== 1 || typeof rank !== 'number' || ![2, 3, 4].includes(rank)) throw new UpstreamError('Invalid Bangboo rank');
+        return [{ id, rank, nameKey: `Bangboo_Name_${id}` }];
+      });
+      const loc = candidates.length ? await downloadNames(napTextMap(lang), new Set(candidates.map(row => row.nameKey))) : {};
+      const entries: UpstreamEntry[] = candidates.flatMap(row => {
+        const title = name(loc, row.nameKey);
+        return title ? [{ game: 'nap', lang, kind: 'item', item_id: row.id, name: title, rank_type: String(row.rank), item_type: 'bangboo', type: 'bangboo' } as const] : [];
+      });
+      console.log(JSON.stringify({ event: 'metadata_fallback', game: 'nap', lang, items: entries.length }));
+      if (entries.length < candidates.length) console.log(JSON.stringify({ event: 'metadata_unresolved', game: 'nap', lang, items: candidates.length - entries.length }));
+      return entries.length ? { source: `${dimbreath.nap}/FileCfg/ItemTemplateTb.json`, entries } : null;
+    } });
+  }
   // Share only within this synchronization. A failed primary never becomes a fallback-only import.
   let outfits: Promise<ItemPayload> | undefined;
   let costumeHashes: Promise<Map<string, string>> | undefined;

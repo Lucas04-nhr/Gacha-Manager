@@ -219,6 +219,11 @@ test('authenticated sync fetches processed stores and special feeds into unified
       { id: 1011, name: 'must not overwrite Enka', rarity: 3, icon: 'https://example.com/agent.png' },
       { id: 54001, name: 'Buddy', rarity: 4, icon: 'https://example.com/buddy.png' },
     ] } },
+    '/FileCfg/ItemTemplateTb.json': { LKBLDNAAJBB: [
+      { HIEFBLJIGBM: 54001, NGPODGLHJCJ: 'Bangboo_Name_54001', DJKHHFLNAPM: 4 },
+      { HIEFBLJIGBM: 54024, NGPODGLHJCJ: 'Bangboo_Name_54024', DJKHHFLNAPM: 4 },
+    ] },
+    '/TextMap_ENTemplateTb.json': { Bangboo_Name_54024: 'Sleepwalkerboo' },
     '/BeyondCostumeDrawingExcelConfigData.json': [{ FHIDKAKGMFN: 275016, nameTextMapHash: 3481381737 }],
     '/BeyondCostumeExcelConfigData.json': [{ costumeId: 260001, nameTextMapHash: '6186714091647966180' }],
     '/TextMapEN.json': { '6186714091647966180': 'Localized outfit', 3481381737: 'Synthetic catalog' },
@@ -241,13 +246,15 @@ test('authenticated sync fetches processed stores and special feeds into unified
     assert.equal((await sync.dispatchFetch('https://worker.test/api/v1/admin/sync', { method: 'POST' })).status, 401);
     const response = await sync.dispatchFetch('https://worker.test/api/v1/admin/sync', { method: 'POST', headers: { Authorization: `Bearer ${token}` } });
     assert.equal(response.status, 200);
-    assert.deepEqual(await response.json(), { updated: 11, sources: 6 });
-    assert.equal(calls.length, 14);
-    assert.equal(calls.filter(url => url.includes('Dimbreath')).length, 3);
+    assert.deepEqual(await response.json(), { updated: 12, sources: 7 });
+    assert.equal(calls.length, 16);
+    assert.equal(calls.filter(url => url.includes('Dimbreath')).length, 5);
+    assert.equal(calls.filter(url => url.includes('ZZZGachaInfo')).length, 1);
     const query = async (game, ids, lang = 'en-us') => (await sync.dispatchFetch(`https://worker.test/api/v1/items?game=${game}&lang=${lang}&ids=${ids}`)).json();
-    const zzz = await query('nap', '1011,54001');
+    const zzz = await query('nap', '1011,54001,54024');
     assert.equal(zzz.data['1011'].name, 'Anby');
     assert.deepEqual(zzz.data['54001'], { name: 'Buddy', rank: 5, type: 'bangboo', icon: 'https://example.com/buddy.png' });
+    assert.deepEqual(zzz.data['54024'], { name: 'Sleepwalkerboo', rank: 5, type: 'bangboo', icon: null });
     assert.equal((await query('hk4e_ugc', '260001', 'zh-cn')).data['260001'].rank, 2);
     assert.equal((await query('hk4e_ugc', '260001')).data['260001'].name, 'Localized outfit');
     assert.equal((await query('hk4e_ugc', '275016')).data['275016'].name, 'Synthetic catalog');

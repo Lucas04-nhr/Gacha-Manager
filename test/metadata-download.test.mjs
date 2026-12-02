@@ -112,6 +112,15 @@ test('partial downloads pass only when allowed and at least one source succeeded
     const written = await readFile(summary, 'utf8');
     assert.ok(written.includes('| hk4e_ugc | en-us | failed | 0 | Unrecognized outfit ID field |'));
     assert.ok(written.includes('1 of 2 sources failed.'));
+    const bangboo = { game: 'hk4e', language: 'zh-cn', status: 'success', rows: 2 };
+    const missing = { game: 'hk4e', language: 'zh-cn', status: 'failed', rows: 0, stage: 'download', detail: 'Unexpected Starward locale' };
+    const nothingNew = { game: 'hk4e', language: 'zh-cn', status: 'skipped', rows: 0, reason: 'No resolved translations.' };
+    await reportDownload({ complete: true, tasks: [success, bangboo, nothingNew] }, { env });
+    await reportDownload({ complete: false, tasks: [success, missing] }, { allowPartial: true, env });
+    const merged = await readFile(summary, 'utf8');
+    assert.ok(merged.includes('| hk4e | zh-cn | success | 5 |  |'));
+    assert.ok(merged.includes('| hk4e | zh-cn | partial | 3 | Unexpected Starward locale |'));
+    assert.equal(merged.match(/^\| hk4e \| zh-cn \| success \| 3 \|/gm)?.length, 1);
     assert.equal(await reportDownload({ complete: true, tasks: [success] }, { env: { GITHUB_STEP_SUMMARY: join(parent, 'missing', 'summary.md') } }), 0);
   } finally {
     console.log = log;

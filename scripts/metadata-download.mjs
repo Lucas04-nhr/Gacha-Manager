@@ -110,7 +110,23 @@ export async function reportDownload(manifest, { allowPartial = false, env = pro
       annotation(exitCode ? 'error' : 'warning', 'Metadata source failed', `${task.game} / ${task.language} during ${task.stage}: ${task.detail}`);
   }
   if (env.GITHUB_STEP_SUMMARY) {
-    const rows = manifest.tasks.map(task => `| ${task.game} | ${task.language} | ${task.status} | ${task.rows} | ${task.detail ?? task.reason ?? ''} |`);
+    // A game may have several sources per language; show one combined row for each pair.
+    const groups = new Map();
+    for (const task of manifest.tasks) {
+      const key = `${task.game}\n${task.language}`;
+      if (!groups.has(key)) groups.set(key, { game: task.game, language: task.language, tasks: [] });
+      groups.get(key).tasks.push(task);
+    }
+    const rows = [...groups.values()].map(({ game, language, tasks }) => {
+      const statuses = new Set(tasks.map(task => task.status));
+      const status = statuses.has('failed') ? (statuses.has('success') ? 'partial' : 'failed')
+        : statuses.has('success') ? 'success' : 'skipped';
+      const total = tasks.reduce((sum, task) => sum + task.rows, 0);
+      // Show only details explaining the combined status, e.g. not a skip beside a success.
+      const shown = tasks.filter(task => task.status === (status === 'partial' ? 'failed' : status));
+      const detail = [...new Set(shown.flatMap(task => task.detail ?? task.reason ?? []))].join('; ');
+      return `| ${game} | ${language} | ${status} | ${total} | ${detail} |`;
+    });
     const summary = ['## Public metadata download', '', `${failed.length} of ${manifest.tasks.length} sources failed.`, '',
       '| Game | Language | Status | Rows | Detail |', '| --- | --- | --- | --- | --- |', ...rows, ''].join('\n');
     // The manifest and logs still hold these results if the summary cannot be written.

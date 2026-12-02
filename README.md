@@ -17,19 +17,20 @@ Dimbreath: on-demand completion of missing Enka fields only
 
 Starward public static metadata → Bangboo / Miliastra outfits
 Dimbreath outfit/catalog configurations + TextMaps → missing Miliastra language names
+Dimbreath ZZZ item configuration + TextMaps → new Bangboo not yet in Starward
                  ↓
 Existing D1 gacha_meta → Public query API
 ```
 
 The primary source is the [EnkaNetwork/API-docs processed store](https://github.com/EnkaNetwork/API-docs/tree/master/store). GI uses `gi/avatars.json`, `weapons.json` and `locs.json`; HSR uses `hsr/avatars.json`, `weapons.json` and `hsr.json`; ZZZ uses `zzz/avatars.json`, `weapons.json` and `locs.json`. Only public store files are read; player APIs are not called.
 
-Existing Enka values always take precedence. Dimbreath is accessed only when a name, rank or icon is missing. GI/HSR use the corresponding configuration files and text maps; ZZZ uses verified text maps. HSR's 64-bit text hashes are preserved as exact strings. Text maps are streamed, retaining only the required keys, with a 64 MiB limit. Configuration files are limited to 8 MiB, and Enka/Starward files to 1 MiB. Each request has a 20-second timeout, and redirects are rejected. ZZZ's obfuscated configuration has no reliable fallback mapping for ranks or icons yet, so these fields are never guessed.
+Existing Enka values always take precedence. Dimbreath is accessed only when a name, rank or icon is missing. GI/HSR use the corresponding configuration files and text maps; ZZZ uses verified text maps. HSR's 64-bit text hashes are preserved as exact strings. Text maps are streamed, retaining only the required keys, with a 64 MiB limit. Configuration files are limited to 8 MiB (16 MiB for the ZZZ item table), and Enka/Starward files to 1 MiB. Each request has a 20-second timeout, and redirects are rejected. ZZZ's obfuscated configuration has no reliable fallback mapping for agent or W-Engine ranks or icons yet, so these fields are never guessed.
 
 If the primary download fails, Dimbreath does not replace the entire source. Entries that remain incomplete after fallback are skipped. Logs contain fixed events, game/language identifiers, fallback counts and unresolved counts, without raw payloads. The primary `source` points to Enka; the `metadata_fallback` event reports how many entries were completed using Dimbreath. Skipping an entry does not delete an existing database row.
 
 Special items follow the public metadata sources used by [Starward](https://github.com/Scighost/Starward):
 
-- **Bangboo:** `https://starward-static.scighost.com/metadata/v1/zzz/ZZZGachaInfo.nap_global.<lang>.json`. Only Bangboo IDs in the `5xxxx` range are imported, with type `bangboo`. Agents and W-Engines remain managed through Enka.
+- **Bangboo:** `https://starward-static.scighost.com/metadata/v1/zzz/ZZZGachaInfo.nap_global.<lang>.json`. Only Bangboo IDs in the `5xxxx` range are imported, with type `bangboo`. Agents and W-Engines remain managed through Enka. Starward can lag behind new game versions, so after the Starward file for a language succeeds, Dimbreath `FileCfg/ItemTemplateTb.json` adds recruitable Bangboo (`53xxx`/`54xxx`) that Starward lacks, never replacing Starward rows. Its obfuscated ID, name key and rank columns are identified by matching every Starward Bangboo; unrecognized or conflicting columns fail the task. Names come from the streamed ZZZ TextMap for each language; untranslated entries are skipped. Dimbreath has no public icon URL, so these rows have a `null` icon until Starward includes them, when the Starward icon is filled in. A failed Starward source does not trigger a Dimbreath-only Bangboo import.
 - **Miliastra Wonderland outfits:** `https://starward-static.scighost.com/game-assets/genshin/GenshinBeyondGachaInfo.json`, stored in the separate `hk4e_ugc` table. Starward provides the authoritative Chinese names, ranks and icons under `zh-cn`. For other configured `UPSTREAM_LANGUAGES`, Dimbreath `BeyondCostumeExcelConfigData.json` maps matching `costumeId` values to `nameTextMapHash`; `BeyondCostumeDrawingExcelConfigData.json` also maps set catalog IDs using the verified `FHIDKAKGMFN` field. Both tables are restricted to Starward item IDs, and streamed language TextMaps supply localized names. Chinese values are never overwritten or relabeled. Unmapped related rewards and missing translations are skipped with count-only logs; historical rows are retained. A failed Starward source does not trigger a Dimbreath-only import. Unchanged metadata rows are not rewritten, preserving their `updated_at`; `updated` counts actual inserted or changed rows. Upstream dictionaries are still checked on each sync so corrected translations can be discovered. The list includes outfits and related rewards, using the generic type `ugc_item`. Unnamed entries are skipped.
 
 These public sources change over time and do not guarantee coverage of every gacha item. Enka stores also contain items that are not obtainable through gacha. The API looks up metadata by ID; it does not determine whether an item is available in a current banner.
@@ -387,7 +388,7 @@ Thank you to the maintainers and contributors of the following projects for the 
 ### Data sources
 
 - [Enka.Network API documentation and processed stores](https://github.com/EnkaNetwork/API-docs): the primary source of character and equipment metadata, localizations and icon paths for Genshin Impact, Honkai: Star Rail and Zenless Zone Zero.
-- Dimbreath's [AnimeGameData2](https://gitlab.com/Dimbreath/animegamedata2), [TurnBasedGameData](https://gitlab.com/Dimbreath/turnbasedgamedata) and [ZenlessData](https://git.mero.moe/Dimbreath/ZenlessData): configuration files and text maps used to supplement missing Enka fields.
+- Dimbreath's [AnimeGameData2](https://gitlab.com/Dimbreath/animegamedata2), [TurnBasedGameData](https://gitlab.com/Dimbreath/turnbasedgamedata) and [ZenlessData](https://git.mero.moe/Dimbreath/ZenlessData): configuration files and text maps used to supplement missing Enka fields, Miliastra translations and new Bangboo.
 - [Starward](https://github.com/Scighost/Starward), by Scighost and contributors: public static metadata for Bangboo and Miliastra Wonderland outfits, and reference implementations for maintaining these special item categories.
 
 ### Inspiration and standards
